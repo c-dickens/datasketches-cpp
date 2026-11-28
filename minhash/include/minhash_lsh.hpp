@@ -85,6 +85,33 @@ public:
   static vector_u64 band_keys(const sketch_type& sketch, uint16_t num_bands);
 
   /**
+   * Probability that a document with true Jaccard similarity J to the query is a
+   * candidate: 1 - (1 - J^r)^b, with b = num_bands and r = num_hashes / num_bands.
+   * @param jaccard true Jaccard similarity J, in [0, 1]
+   * @param num_hashes number of slots k, at least 1
+   * @param num_bands number of bands b: at least 1, not more than k, and divides k
+   * @return the candidate probability, in [0, 1]
+   * @throws std::invalid_argument if jaccard is outside [0, 1] or NaN, num_hashes is 0,
+   * or num_bands is 0, exceeds k or does not divide k evenly
+   */
+  static double get_candidate_probability(double jaccard, uint16_t num_hashes, uint16_t num_bands);
+
+  /**
+   * Suggests the number of bands for a given k, threshold and target probability.
+   * It tests each b that divides k, in ascending order, and gives back the first b with
+   * get_candidate_probability(jaccard_threshold, num_hashes, b) >= target_probability.
+   * This is the cheapest b that reaches the target: more bands only lower the miss rate
+   * and add cost, and the verification step of the index sets the false-positive rate.
+   * @param num_hashes number of slots k, at least 1
+   * @param jaccard_threshold the threshold t of the index, in (0, 1]
+   * @param target_probability the candidate probability p to reach at J = t, in (0, 1)
+   * @return the smallest b that divides k and reaches p
+   * @throws std::invalid_argument if an argument is out of range or NaN, or if no b
+   * reaches p (when 1 - (1 - t)^k < p, since b = k is the last value)
+   */
+  static uint16_t suggest_num_bands(uint16_t num_hashes, double jaccard_threshold, double target_probability);
+
+  /**
    * Adds a document's sketch to the index under the given id.
    * The first add fixes the expected k and seed; later adds must match.
    * If add() throws, the index is unchanged, so the same id can be added again.
@@ -151,6 +178,7 @@ private:
   sketch_map sketches_; // id -> sketch, for verification
 
   void check_compatible(const sketch_type& sketch) const;
+  static void check_num_bands(uint16_t num_bands, uint32_t k);
 };
 
 } /* namespace datasketches */

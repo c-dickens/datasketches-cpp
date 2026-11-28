@@ -18,6 +18,7 @@
  */
 
 #include <cmath>
+#include <limits>
 
 #include <catch2/catch.hpp>
 
@@ -422,6 +423,36 @@ TEST_CASE("minhash sketch: maximum values", "[minhash_sketch]") {
   REQUIRE(u_max.get_signature() == i_neg1.get_signature());
   REQUIRE(i_min.get_signature() != i_max.get_signature());
   REQUIRE(i_min.get_signature() != u_max.get_signature());
+}
+
+TEST_CASE("minhash sketch: suggest_num_hashes", "[minhash_sketch]") {
+  // inputs that are exact in binary, so that ceil does not fall on a rounding edge
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.5) == 1);
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.25) == 4);
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.125) == 16);
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.0625) == 64);
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.03125) == 256);
+  // 2^-8 gives 2^14
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.00390625) == 16384);
+  // the quotient is not an integer: 0.25 / 0.3^2 = 2.78
+  REQUIRE(minhash_sketch::suggest_num_hashes(0.3) == 3);
+
+  // the result is more than 65535: 2^-9 gives 2^16
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(0.001953125), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(1e-300), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(std::numeric_limits<double>::denorm_min()),
+      std::invalid_argument);
+}
+
+TEST_CASE("minhash sketch: suggest_num_hashes rejects invalid arguments", "[minhash_sketch]") {
+  // target_std_dev in (0, 0.5]
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(0.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(-0.1), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(0.51), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(std::numeric_limits<double>::infinity()),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_sketch::suggest_num_hashes(std::numeric_limits<double>::quiet_NaN()),
+      std::invalid_argument);
 }
 
 } /* namespace datasketches */
