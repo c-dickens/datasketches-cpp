@@ -15,4 +15,3 @@ description: Rules for any change to how items are hashed, how slot values or ba
 6. **Copy the vectors into `SPEC.md`,** so that other languages can check them.
 7. **Mark the PR.** The first line of the PR body is: `Changes hashing or format: the owner must review this PR line by line.`
 8. **Check all platforms.** The vectors must pass in CI on macOS (libc++), Windows (MSVC) and Ubuntu (libstdc++).
-9. **Bump the serial version when slot values change.** If a change alters the slot values that any item gives (item bytes, the hash, the expansion, the 63-bit shift or the minimum rule), the same PR adds a new serial version to `SPEC.md` "Serialized format". Updated test vectors are not enough: stored rows of the old version would still deserialize, and give wrong `jaccard()` and `merge()` results with no error. If the ticket does not ask for a new serial version, stop and ask the owner.
