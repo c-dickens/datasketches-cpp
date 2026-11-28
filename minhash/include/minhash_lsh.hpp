@@ -106,6 +106,26 @@ public:
   vector_u64 query_candidates(const sketch_type& sketch) const;
 
   /**
+   * Returns the ids of indexed documents whose estimated Jaccard similarity with the
+   * given sketch is at least the threshold of the index (verified duplicates).
+   * The rule is the same as in get_duplicate_clusters(): an id is kept if
+   * sketch.jaccard(stored sketch) >= threshold.
+   *
+   * Only the candidates of query_candidates() are verified, so a true near-copy that
+   * the banding did not make a candidate is missed. A document with true Jaccard
+   * similarity J is a candidate with probability 1 - (1 - J^r)^b, for r rows per band
+   * and b bands. The estimate is a random value, so an id near the threshold can be in
+   * or out of the result.
+   *
+   * A sketch that is in the index gives back its own id (its estimate is 1.0).
+   * @param sketch the query sketch
+   * @return sorted (ascending), deduplicated ids (empty if nothing verifies)
+   * @throws std::invalid_argument if the sketch is empty, k is not divisible by
+   * num_bands, or k or seed do not match the indexed sketches
+   */
+  vector_u64 query_duplicates(const sketch_type& sketch) const;
+
+  /**
    * Groups indexed documents into duplicate clusters: candidate pairs whose estimated
    * Jaccard similarity is at least the threshold are linked, and clusters are the
    * connected components of those links (transitive closures, not cliques — two
