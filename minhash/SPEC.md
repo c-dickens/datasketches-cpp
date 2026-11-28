@@ -266,6 +266,13 @@ every platform. There is no big-endian form.
   `std::runtime_error`, as in theta.
 - **Extra bytes.** A reader of a byte buffer accepts a buffer longer than the
   sketch and ignores the bytes after it.
+- **The serial version also names the slot algorithm.** The stored bytes do not
+  record how the slot values were made, and k and the seed hash do not catch a
+  change to it. A sketch made in a different way deserializes with no error,
+  but `jaccard()` and `merge()` with it give wrong results. So a change to how
+  slot values are computed (the item bytes, the hash, the SplitMix64 expansion,
+  the 63-bit shift or the minimum rule) requires a new serial version. Version
+  1 uses the rules of this document.
 
 Serialized test vectors, seed = 9001 (seed hash `0x93CC`, stored as `cc93`).
 The slot values are those of "Test vectors" above.
