@@ -114,6 +114,17 @@ auto minhash_lsh_index_alloc<A>::query_candidates(const sketch_type& sketch) con
 }
 
 template<typename A>
+auto minhash_lsh_index_alloc<A>::query_duplicates(const sketch_type& sketch) const -> vector_u64 {
+  // query_candidates() validates the sketch and gives sorted, deduplicated ids that use
+  // the allocator of the index; remove_if keeps the order
+  vector_u64 result = query_candidates(sketch);
+  result.erase(std::remove_if(result.begin(), result.end(), [this, &sketch](uint64_t id) {
+    return !(sketch.jaccard(sketches_.at(id)) >= threshold_);
+  }), result.end());
+  return result;
+}
+
+template<typename A>
 auto minhash_lsh_index_alloc<A>::get_duplicate_clusters() const -> vector_of_clusters {
   // sorted ids give deterministic cluster contents and ordering
   vector_u64 ids(allocator_);

@@ -285,17 +285,129 @@ TEST_CASE("minhash lsh: allocator", "[minhash_lsh]") {
   test_allocator_net_allocations = 0;
   {
     index_test_alloc index(4, 0.8, test_allocator<uint64_t>(0));
+    auto index_query_sketch = sketch_test_alloc::builder(test_allocator<uint64_t>(0)).set_k(16).build();
     for (uint64_t doc = 0; doc < 5; ++doc) {
       auto sketch = sketch_test_alloc::builder(test_allocator<uint64_t>(0)).set_k(16).build();
       for (uint64_t i = doc * 10; i < doc * 10 + 100; ++i) { sketch.update(i); }
       index.add(doc, sketch);
+      if (doc == 0) { index_query_sketch = sketch; }
     }
     REQUIRE(index.get_num_documents() == 5);
     const auto clusters = index.get_duplicate_clusters();
     REQUIRE(!clusters.empty());
+    const auto duplicates = index.query_duplicates(index_query_sketch);
+    REQUIRE(std::count(duplicates.begin(), duplicates.end(), 0) == 1); // the self match
   }
   REQUIRE(test_allocator_total_bytes == 0);
   REQUIRE(test_allocator_net_allocations == 0);
+}
+
+TEST_CASE("minhash lsh: query duplicates filters the candidates by the threshold", "[minhash_lsh]") {
+  // shifted ranges of 1000 items: neighbours have true J ~ 0.75, and the 4-row bands
+  // make pairs two apart (true J ~ 0.56) candidates that do not verify at 0.65
+  const double threshold = 0.65;
+  minhash_lsh_index index(28, threshold);
+  std::vector<minhash_sketch> stored;
+  for (uint64_t id = 0; id < 10; ++id) {
+    stored.push_back(make_sketch(143 * id, 143 * id + 1000));
+    index.add(id, stored.back());
+  }
+  std::vector<minhash_sketch> queries(stored);
+  queries.push_back(make_sketch(500, 1500)); // a query that is not in the index
+
+  size_t num_rejected = 0;
+  for (const auto& query: queries) {
+    const auto candidates = index.query_candidates(query);
+    minhash_lsh_index::vector_u64 expected;
+    for (const uint64_t id: candidates) {
+      if (query.jaccard(stored[id]) >= threshold) { expected.push_back(id); }
+    }
+    num_rejected += candidates.size() - expected.size();
+    const auto duplicates = index.query_duplicates(query);
+    REQUIRE(duplicates == expected);
+    REQUIRE(std::is_sorted(duplicates.begin(), duplicates.end()));
+    REQUIRE(std::adjacent_find(duplicates.begin(), duplicates.end()) == duplicates.end());
+  }
+  REQUIRE(num_rejected > 0); // the filter rejected some candidates
+}
+
+TEST_CASE("minhash lsh: query duplicates agrees with the clusters", "[minhash_lsh]") {
+  const double threshold = 0.65;
+  minhash_lsh_index index(28, threshold);
+  for (uint64_t id = 0; id < 10; ++id) { index.add(id, make_sketch(143 * id, 143 * id + 1000)); }
+  index.add(10, make_sketch(100000, 101000)); // unrelated
+  const auto clusters = index.get_duplicate_clusters();
+  REQUIRE(!clusters.empty());
+
+  for (uint64_t id = 0; id <= 10; ++id) {
+    const auto query = id < 10 ? make_sketch(143 * id, 143 * id + 1000) : make_sketch(100000, 101000);
+    const auto duplicates = index.query_duplicates(query);
+    REQUIRE(std::count(duplicates.begin(), duplicates.end(), id) == 1); // the self match
+    if (duplicates.size() == 1) { continue; } // only the self match, the id may be in no cluster
+    const auto cluster = std::find_if(clusters.begin(), clusters.end(),
+        [id](const minhash_lsh_index::vector_u64& c) { return std::binary_search(c.begin(), c.end(), id); });
+    REQUIRE(cluster != clusters.end());
+    for (const uint64_t other: duplicates) {
+      REQUIRE(std::binary_search(cluster->begin(), cluster->end(), other));
+    }
+  }
+}
+
+TEST_CASE("minhash lsh: query duplicates on an empty index", "[minhash_lsh]") {
+  minhash_lsh_index index(14, 0.8);
+  REQUIRE(index.query_duplicates(make_sketch(0, 1000)).empty());
+}
+
+TEST_CASE("minhash lsh: query duplicates self match", "[minhash_lsh]") {
+  // threshold 1.0: only an estimate of exactly 1.0 verifies
+  minhash_lsh_index index(14, 1.0);
+  const auto sketch = make_sketch(0, 1000);
+  index.add(7, sketch);
+  index.add(8, make_sketch(5000, 6000));
+  REQUIRE(index.query_duplicates(sketch) == minhash_lsh_index::vector_u64{7});
+}
+
+TEST_CASE("minhash lsh: query duplicates keeps an estimate equal to the threshold", "[minhash_lsh]") {
+  // k = 128 and 128 bands of 1 row: one matching slot makes a candidate, so verification
+  // alone decides. Find shifts whose estimates are exactly 64/128 and 63/128.
+  const uint16_t k = 128;
+  const double threshold = 0.5;
+  const auto base = make_sketch(0, 1000, k);
+  uint64_t shift_at = 0;
+  uint64_t shift_below = 0;
+  for (uint64_t shift = 1; shift < 1000 && (shift_at == 0 || shift_below == 0); ++shift) {
+    const double estimate = base.jaccard(make_sketch(shift, shift + 1000, k));
+    if (shift_at == 0 && estimate == 64.0 / 128) { shift_at = shift; }
+    if (shift_below == 0 && estimate == 63.0 / 128) { shift_below = shift; }
+  }
+  REQUIRE(shift_at != 0);
+  REQUIRE(shift_below != 0);
+
+  minhash_lsh_index index(128, threshold);
+  index.add(1, make_sketch(shift_at, shift_at + 1000, k));
+  index.add(2, make_sketch(shift_below, shift_below + 1000, k));
+  REQUIRE(index.query_candidates(base) == minhash_lsh_index::vector_u64{1, 2});
+  REQUIRE(index.query_duplicates(base) == minhash_lsh_index::vector_u64{1});
+}
+
+TEST_CASE("minhash lsh: query duplicates validation", "[minhash_lsh]") {
+  const auto empty = minhash_sketch::builder().set_k(112).build();
+  // k not divisible by num_bands, on an empty index
+  minhash_lsh_index index6(6, 0.8);
+  REQUIRE_THROWS_AS(index6.query_candidates(make_sketch(0, 1000)), std::invalid_argument);
+  REQUIRE_THROWS_AS(index6.query_duplicates(make_sketch(0, 1000)), std::invalid_argument);
+  // empty sketch, on an empty index and after an add
+  minhash_lsh_index index(14, 0.8);
+  REQUIRE_THROWS_AS(index.query_candidates(empty), std::invalid_argument);
+  REQUIRE_THROWS_AS(index.query_duplicates(empty), std::invalid_argument);
+  index.add(1, make_sketch(0, 1000));
+  REQUIRE_THROWS_AS(index.query_candidates(empty), std::invalid_argument);
+  REQUIRE_THROWS_AS(index.query_duplicates(empty), std::invalid_argument);
+  // mismatched k and seed after adds
+  REQUIRE_THROWS_AS(index.query_candidates(make_sketch(0, 1000, 224)), std::invalid_argument);
+  REQUIRE_THROWS_AS(index.query_duplicates(make_sketch(0, 1000, 224)), std::invalid_argument);
+  REQUIRE_THROWS_AS(index.query_candidates(make_sketch(0, 1000, 112, 123)), std::invalid_argument);
+  REQUIRE_THROWS_AS(index.query_duplicates(make_sketch(0, 1000, 112, 123)), std::invalid_argument);
 }
 
 TEST_CASE("minhash lsh: a failed add leaves the index unchanged", "[minhash_lsh]") {
