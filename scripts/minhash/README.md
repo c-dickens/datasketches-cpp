@@ -1,5 +1,7 @@
 # MinHash demos (fork-only)
 
+To add near-duplicate removal to a text pipeline, start with the deployment packet [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
 This directory holds the demos for the MinHash sketch and the LSH index. It is
 fork-only: upstream PRs leave `scripts/` out. The code here may use C++17. It
 builds against the in-tree library, and it does not change the root
