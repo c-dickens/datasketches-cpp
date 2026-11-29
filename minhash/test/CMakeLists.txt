@@ -36,3 +36,10 @@ target_sources(minhash_test
     minhash_sketch_stats_test.cpp
     minhash_lsh_test.cpp
 )
+
+if (GENERATE)
+target_sources(minhash_test
+  PRIVATE
+    minhash_sketch_serialize_for_java.cpp
+)
+endif()
