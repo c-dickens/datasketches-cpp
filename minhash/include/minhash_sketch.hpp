@@ -268,6 +268,18 @@ public:
   std::array<double, 3> jaccard_bounds(const minhash_sketch_alloc& other, uint8_t num_std_devs = 2) const;
 
   /**
+   * Suggests the number of slots k for a target standard deviation of the Jaccard
+   * estimate: ceil(0.25 / target_std_dev^2). This is the smallest k for which
+   * sqrt(J (1 - J) / k) <= target_std_dev at the worst case J = 0.5.
+   * @param target_std_dev target standard deviation, in (0, 0.5]
+   * @return the suggested k
+   * @throws std::invalid_argument if target_std_dev is outside (0, 0.5] or NaN, or if
+   * the result is more than 65535 (k must fit in uint16_t; this happens for
+   * target_std_dev below about 0.00195)
+   */
+  static uint16_t suggest_num_hashes(double target_std_dev);
+
+  /**
    * Prints a summary of the sketch.
    * @return the summary as a string
    */

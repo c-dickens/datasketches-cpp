@@ -21,6 +21,7 @@
 #define MINHASH_LSH_IMPL_HPP_
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "xxhash64.h"
@@ -48,16 +49,8 @@ sketches_(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(),
 
 template<typename A>
 auto minhash_lsh_index_alloc<A>::band_keys(const sketch_type& sketch, uint16_t num_bands) -> vector_u64 {
-  if (num_bands == 0) { throw std::invalid_argument("num_bands must be at least 1"); }
   const uint32_t k = sketch.get_num_hashes();
-  if (num_bands > k) {
-    throw std::invalid_argument("num_bands " + std::to_string(num_bands)
-        + " must not exceed k " + std::to_string(k));
-  }
-  if (k % num_bands != 0) {
-    throw std::invalid_argument("num_bands " + std::to_string(num_bands)
-        + " must divide k " + std::to_string(k) + " evenly");
-  }
+  check_num_bands(num_bands, k);
   if (sketch.is_empty()) { throw std::invalid_argument("cannot compute band keys of an empty sketch"); }
   const uint32_t rows = k / num_bands;
   vector_u64 keys(sketch.get_signature().get_allocator());
@@ -67,6 +60,39 @@ auto minhash_lsh_index_alloc<A>::band_keys(const sketch_type& sketch, uint16_t n
         rows * sizeof(uint64_t), sketch.get_seed() + band));
   }
   return keys;
+}
+
+template<typename A>
+double minhash_lsh_index_alloc<A>::get_candidate_probability(double jaccard, uint16_t num_hashes,
+    uint16_t num_bands) {
+  // the negated comparison also rejects NaN
+  if (!(jaccard >= 0.0 && jaccard <= 1.0)) { throw std::invalid_argument("jaccard must be in [0, 1]"); }
+  if (num_hashes == 0) { throw std::invalid_argument("num_hashes must be at least 1"); }
+  check_num_bands(num_bands, num_hashes);
+  const auto rows = static_cast<double>(num_hashes / num_bands);
+  return 1.0 - std::pow(1.0 - std::pow(jaccard, rows), static_cast<double>(num_bands));
+}
+
+template<typename A>
+uint16_t minhash_lsh_index_alloc<A>::suggest_num_bands(uint16_t num_hashes, double jaccard_threshold,
+    double target_probability) {
+  if (num_hashes == 0) { throw std::invalid_argument("num_hashes must be at least 1"); }
+  // the negated comparisons also reject NaN
+  if (!(jaccard_threshold > 0.0 && jaccard_threshold <= 1.0)) {
+    throw std::invalid_argument("jaccard_threshold must be in (0, 1]");
+  }
+  if (!(target_probability > 0.0 && target_probability < 1.0)) {
+    throw std::invalid_argument("target_probability must be in (0, 1)");
+  }
+  for (uint32_t num_bands = 1; num_bands <= num_hashes; ++num_bands) {
+    if (num_hashes % num_bands != 0) { continue; }
+    const auto bands = static_cast<uint16_t>(num_bands);
+    if (get_candidate_probability(jaccard_threshold, num_hashes, bands) >= target_probability) {
+      return bands;
+    }
+  }
+  throw std::invalid_argument("no num_bands that divides k " + std::to_string(num_hashes)
+      + " reaches target_probability at jaccard_threshold");
 }
 
 template<typename A>
@@ -221,6 +247,19 @@ void minhash_lsh_index_alloc<A>::check_compatible(const sketch_type& sketch) con
   const auto& first = sketches_.begin()->second;
   if (sketch.get_num_hashes() != first.get_num_hashes() || sketch.get_seed() != first.get_seed()) {
     throw std::invalid_argument("sketch is incompatible with the index: k and seed must match earlier adds");
+  }
+}
+
+template<typename A>
+void minhash_lsh_index_alloc<A>::check_num_bands(uint16_t num_bands, uint32_t k) {
+  if (num_bands == 0) { throw std::invalid_argument("num_bands must be at least 1"); }
+  if (num_bands > k) {
+    throw std::invalid_argument("num_bands " + std::to_string(num_bands)
+        + " must not exceed k " + std::to_string(k));
+  }
+  if (k % num_bands != 0) {
+    throw std::invalid_argument("num_bands " + std::to_string(num_bands)
+        + " must divide k " + std::to_string(k) + " evenly");
   }
 }
 

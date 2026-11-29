@@ -177,6 +177,20 @@ std::array<double, 3> minhash_sketch_alloc<A>::jaccard_bounds(const minhash_sket
 }
 
 template<typename A>
+uint16_t minhash_sketch_alloc<A>::suggest_num_hashes(double target_std_dev) {
+  // the negated comparison also rejects NaN
+  if (!(target_std_dev > 0.0 && target_std_dev <= 0.5)) {
+    throw std::invalid_argument("target_std_dev must be in (0, 0.5]");
+  }
+  // a tiny target_std_dev makes the quotient inf, which the check below rejects
+  const double k = std::ceil(0.25 / (target_std_dev * target_std_dev));
+  if (!(k <= 65535.0)) {
+    throw std::invalid_argument("target_std_dev is too small: the suggested k is more than 65535");
+  }
+  return static_cast<uint16_t>(k);
+}
+
+template<typename A>
 string<A> minhash_sketch_alloc<A>::to_string() const {
   // Using a temporary stream for implementation here does not comply with AllocatorAwareContainer requirements.
   // The stream does not support passing an allocator instance, and alternatives are complicated.

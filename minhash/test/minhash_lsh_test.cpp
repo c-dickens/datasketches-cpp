@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <new>
 #include <utility>
 #include <vector>
@@ -516,6 +518,91 @@ TEST_CASE("minhash lsh: clusters match the reference on planted near-duplicates"
   for (size_t i = 0; i < clusters.size(); ++i) {
     REQUIRE(std::vector<uint64_t>(clusters[i].begin(), clusters[i].end()) == expected[i]);
   }
+}
+
+TEST_CASE("minhash lsh: get_candidate_probability", "[minhash_lsh]") {
+  const uint16_t configs[][2] = {{1, 1}, {2, 1}, {2, 2}, {128, 1}, {128, 16}, {128, 32}, {128, 128}, {112, 14}};
+  for (const auto& config: configs) {
+    REQUIRE(minhash_lsh_index::get_candidate_probability(0.0, config[0], config[1]) == 0.0);
+    REQUIRE(minhash_lsh_index::get_candidate_probability(1.0, config[0], config[1]) == 1.0);
+  }
+  // values that are exact in binary
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.5, 2, 1) == 0.25);
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.5, 2, 2) == 0.75);
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.5, 4, 2) == 0.4375);
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.25, 1, 1) == 0.25);
+  // 1 - (1 - J^r)^b, computed separately in double precision
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.5, 128, 32) == Approx(0.8732112136229997).epsilon(1e-12));
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.7, 128, 16) == Approx(0.6132677123375208).epsilon(1e-12));
+  REQUIRE(minhash_lsh_index::get_candidate_probability(0.3, 32, 8) == Approx(0.06299238131366247).epsilon(1e-12));
+}
+
+TEST_CASE("minhash lsh: suggest_num_bands", "[minhash_lsh]") {
+  const uint16_t k = 128;
+  const double p = 0.85;
+  REQUIRE(minhash_lsh_index::suggest_num_bands(k, 0.5, p) == 32);
+  REQUIRE(minhash_lsh_index::suggest_num_bands(k, 0.7, p) == 32);
+  REQUIRE(minhash_lsh_index::suggest_num_bands(k, 0.9, p) == 16);
+
+  // the returned b reaches p, and each smaller divisor of k does not
+  const double thresholds[] = {0.5, 0.7, 0.9};
+  for (const double t: thresholds) {
+    const uint16_t b = minhash_lsh_index::suggest_num_bands(k, t, p);
+    REQUIRE(k % b == 0);
+    REQUIRE(minhash_lsh_index::get_candidate_probability(t, k, b) >= p);
+    for (uint16_t smaller = 1; smaller < b; ++smaller) {
+      if (k % smaller != 0) { continue; }
+      REQUIRE(minhash_lsh_index::get_candidate_probability(t, k, smaller) < p);
+    }
+  }
+
+  // t = 1 gives a candidate probability of 1 at b = 1
+  REQUIRE(minhash_lsh_index::suggest_num_bands(k, 1.0, p) == 1);
+  REQUIRE(minhash_lsh_index::suggest_num_bands(1, 1.0, p) == 1);
+
+  // no b reaches p: 1 - (1 - t)^k = 1 - 0.9^4 = 0.3439 < 0.85 at b = k
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(4, 0.1, p), std::invalid_argument);
+  // b = k reaches p: 1 - 0.5^4 = 0.9375, and b = 2 gives 0.4375
+  REQUIRE(minhash_lsh_index::suggest_num_bands(4, 0.5, p) == 4);
+}
+
+TEST_CASE("minhash lsh: sizing helpers reject invalid arguments", "[minhash_lsh]") {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  // jaccard in [0, 1]
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(-0.01, 128, 16), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(1.01, 128, 16), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(inf, 128, 16), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(nan, 128, 16), std::invalid_argument);
+
+  // num_hashes at least 1
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(0.5, 0, 1), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(0, 0.5, 0.85), std::invalid_argument);
+
+  // num_bands at least 1, not more than k, and divides k
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(0.5, 128, 0), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(0.5, 128, 256), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::get_candidate_probability(0.5, 128, 3), std::invalid_argument);
+  // the same messages as band_keys()
+  REQUIRE_THROWS_WITH(minhash_lsh_index::get_candidate_probability(0.5, 128, 0),
+      "num_bands must be at least 1");
+  REQUIRE_THROWS_WITH(minhash_lsh_index::get_candidate_probability(0.5, 128, 256),
+      "num_bands 256 must not exceed k 128");
+  REQUIRE_THROWS_WITH(minhash_lsh_index::get_candidate_probability(0.5, 128, 3),
+      "num_bands 3 must divide k 128 evenly");
+
+  // jaccard_threshold in (0, 1]
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 0.0, 0.85), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, -0.5, 0.85), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 1.01, 0.85), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, nan, 0.85), std::invalid_argument);
+
+  // target_probability in (0, 1)
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 0.5, 0.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 0.5, 1.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 0.5, -0.1), std::invalid_argument);
+  REQUIRE_THROWS_AS(minhash_lsh_index::suggest_num_bands(128, 0.5, nan), std::invalid_argument);
 }
 
 } /* namespace datasketches */
