@@ -87,7 +87,7 @@ The definitions of candidate pair, verified pair, cluster, kept set, data-loss r
 
 ### Recommended k on two corpora
 
-For each t, the smallest k with a (b, r) whose pair recall and pair precision are both ≥ 0.95 ([20 Newsgroups](results/lsh_20news_full.md#recommended-k), MH-14b; [Reuters-21578](results/lsh_reuters_full.md#recommended-k), MH-14c).
+For each t, the smallest k with a (b, r) whose pair recall and pair precision are both ≥ 0.95 and whose pair check passes ([20 Newsgroups](results/lsh_20news_full.md#recommended-k), MH-14b; [Reuters-21578](results/lsh_reuters_full.md#recommended-k), MH-14c).
 
 | t | 20 Newsgroups: k | b × r | recall | precision | Reuters-21578: k | b × r | recall | precision |
 |---:|---:|---|---:|---:|---:|---|---:|---:|
@@ -130,7 +130,7 @@ Do this check before you set k for production. It needs no new tool.
 3. Choose t. Count the true pairs: the pairs with exact J ≥ t.
 4. For each k in {64, 128, 256, 512, 1024}, and each r that divides k, build the index and get the verified pairs.
 5. Compute the pair recall and the pair precision against the true pairs.
-6. Take the smallest k whose recall and precision both reach your target. Take the (b, r) with the largest min(recall, precision) at that k.
+6. Take the smallest k whose recall and precision both reach your target. Take the (b, r) with the largest min(recall, precision) at that k. If two (b, r) tie, take the one with the smaller r. The reports also require a passing pair check. That check tests the index against the theory, not your corpus, so this procedure does not repeat it.
 
 The model is the MH-14b demo: [`src/lsh_20news_full.cpp`](src/lsh_20news_full.cpp) and [`src/full_check.cpp`](src/full_check.cpp).
 
