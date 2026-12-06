@@ -66,7 +66,7 @@ Theta has the better recall here: 0.999 against 0.945. Theta is exact for small 
 
 ### When to use theta, and not MinHash
 
-Use theta in these cases (Appendix A, "Comparison by use case"):
+Use theta in these cases (Appendix A, "Comparison by use case" and "When LSH is not necessary"):
 
 - You need only the Jaccard similarity of pairs that you already know.
 - You need fast ingest. The theta update is about O(1) for each item.
