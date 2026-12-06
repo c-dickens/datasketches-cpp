@@ -68,6 +68,12 @@ add_executable(lsh_reuters_full src/lsh_reuters_full.cpp)
 target_link_libraries(lsh_reuters_full PRIVATE demo)
 target_compile_options(lsh_reuters_full PRIVATE ${DEMO_WARNINGS})
 
+# The deduplication example of DEPLOYMENT.md (MH-37).
+add_executable(dedup_example dedup_example.cpp)
+target_compile_features(dedup_example PRIVATE cxx_std_17)
+target_compile_options(dedup_example PRIVATE ${DEMO_WARNINGS})
+target_link_libraries(dedup_example PRIVATE datasketches common)
+
 # The characterisation harness (MH-16). The TSV metadata records the commit, the compiler and
 # the flags. The commit is read at configure time, so reconfigure before a run.
 execute_process(COMMAND git rev-parse HEAD
@@ -118,4 +124,8 @@ if (BUILD_TESTING)
   target_link_libraries(characterise_test PRIVATE characterise Catch2::Catch2)
   target_compile_options(characterise_test PRIVATE ${DEMO_WARNINGS})
   add_test(NAME characterise_test COMMAND characterise_test)
+
+  # The example must keep every text except the near-copy 4 of text 1.
+  add_test(NAME dedup_example COMMAND dedup_example)
+  set_tests_properties(dedup_example PROPERTIES PASS_REGULAR_EXPRESSION "cluster: 1 4\nkept: 0 1 2 3 5\n")
 endif()
